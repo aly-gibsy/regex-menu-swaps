@@ -23,6 +23,8 @@ public interface HotkeyableMenuSwapsConfig extends Config
 		"Some examples:\n" +
 		"attack,bloodveld*\n" +
 		"use,cannonball -> dwarf multicannon\n" +
+		"use,/grimy .* -> (?!tool leprechaun).*/\n" +
+		"Wrap any part in /slashes/ to use a case-insensitive regex that must match the whole text.\n" +
 		"More details available from the link under \"Instructions\"",
 		section = customSwapsSection,
 		position = 0
@@ -190,7 +192,7 @@ public interface HotkeyableMenuSwapsConfig extends Config
 		keyName = "groundItemSortCustomValues",
 		name = "Ground item order",
 		description = "Put item names on separate lines in the order you want them to appear in the top of the menu.<br>" +
-			"Wildcards (*) are supported.<br>" +
+			"Wildcards (*) are supported, and /regex/ (case-insensitive, must match the whole name).<br>" +
 			"You can assign values e.g. \"*defender,100000\" instead of changing the order, but note that lines with no value have a very high value (approximately 2.147b), and items not in the list have value 0.<br>" +
 			"Negative values are supported \"bones,-1\".<br>" +
 			"Noted items supported via \"noted:iron ore\" \"unnoted:iron ore\".<br>" +
