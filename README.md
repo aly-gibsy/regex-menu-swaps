@@ -28,7 +28,7 @@ The jar lands in `build/libs/`. `-PruneliteLibs` needs a full `runelite-api` jar
 
 ## Sideloading
 
-Copy the jar to `~/.runelite/sideloaded-plugins/`. RuneLite only loads that folder in developer mode, and only when the client is not started by the official launcher, so run it from a development build (or a client that supports sideloading) with the JVM flag `-ea` and the client flag `--developer-mode`. Turn off the Plugin Hub "Custom Menu Swaps" first: both use the same config group, so your existing rules carry over, but running both would apply every swap twice.
+Copy the jar to `~/.runelite/sideloaded-plugins/`. RuneLite only loads that folder in developer mode, and only when the client is not started by the official launcher, so run it from a development build (or a client that supports sideloading) with the JVM flag `-ea` and the client flag `--developer-mode`. Turn off the Plugin Hub "Custom Menu Swaps" first: both use the same config group, so your existing rules carry over, but both define the same plugin class, so running them together will conflict.
 
 ## Upstream instructions
 [Click here](https://github.com/geheur/More-menu-entry-swaps/wiki/Custom-swaps) for some examples of swaps and [here](https://github.com/geheur/More-menu-entry-swaps/wiki/Ground-Item-Sort) for some examples of ground item sorting.
