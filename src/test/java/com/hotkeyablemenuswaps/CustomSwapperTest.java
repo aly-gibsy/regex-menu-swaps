@@ -8,6 +8,7 @@ import com.hotkeyablemenuswaps.HotkeyableMenuSwapsPlugin.CustomSwap;
 import lombok.Getter;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.ItemComposition;
 import static net.runelite.api.MenuAction.*;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
@@ -15,6 +16,7 @@ import net.runelite.api.NPCComposition;
 import net.runelite.api.events.PostMenuSort;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.game.ItemManager;
 import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.menuentryswapper.MenuEntrySwapperConfig;
 import org.junit.Assert;
@@ -51,6 +53,10 @@ public class CustomSwapperTest
 	@Bind
 	private MenuEntrySwapperConfig menuEntrySwapperConfig;
 
+	@Mock
+	@Bind
+	private ItemManager itemManager;
+
 	@Getter
 	String customSwapConfig = "";
 
@@ -59,6 +65,9 @@ public class CustomSwapperTest
 
 	@Getter
 	String customHideConfig = "";
+
+	@Getter
+	String groundItemSortConfig = "";
 
 	void setConfig(String newSwapConfig, String newHideConfig) {
 		setConfig(newSwapConfig, newHideConfig, "");
@@ -82,6 +91,8 @@ public class CustomSwapperTest
 		Mockito.when(config.customSwaps()).thenAnswer(a -> getCustomSwapConfig());
 		Mockito.when(config.customHides()).thenAnswer(a -> getCustomHideConfig());
 		Mockito.when(config.customShiftSwaps()).thenAnswer(a -> getCustomShiftSwapConfig());
+		Mockito.when(config.groundItemSortCustomValues()).thenAnswer(a -> getGroundItemSortConfig());
+		Mockito.when(config.groundItemsPriceSortMode()).thenReturn(GroundItemPriceSortMode.DISABLED);
 		Mockito.when(client.getMenuEntries()).thenAnswer(a -> getMenuEntries());
 //		Mockito.when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
 		Mockito.doAnswer(a -> {
@@ -146,6 +157,55 @@ public class CustomSwapperTest
 
 		Assert.assertTrue(customSwap("take,*,attack,brutal black dragon*").matches("take", "big dragon bones", "attack", "brutal black dragon (level-100)"));
 		Assert.assertTrue(customSwap("use,cannonball -> dwarf*").matches("use", "cannonball -> dwarf multicannon"));
+	}
+
+	@Test
+	public void testRegexMatching() {
+		CustomSwap herbs = customSwap("use,/grimy .* -> (?!tool leprechaun).*/");
+		Assert.assertTrue(herbs.matches("use", "grimy ranarr weed -> bank booth"));
+		Assert.assertFalse(herbs.matches("use", "grimy ranarr weed -> tool leprechaun"));
+		Assert.assertFalse(herbs.matches("drop", "grimy ranarr weed -> bank booth"));
+
+		// Commas inside a regex do not split the line, so the top option part still applies.
+		CustomSwap quantified = customSwap("/withdraw-(1|5|10)/,/[a-z ]{1,30}/,/deposit-.*/");
+		Assert.assertTrue(quantified.matches("withdraw-5", "coal", "deposit-all", ""));
+		Assert.assertFalse(quantified.matches("withdraw-5", "coal", "examine", ""));
+		Assert.assertFalse(quantified.matches("withdraw-all", "coal", "deposit-all", ""));
+
+		// Regex and wildcard parts can be mixed on one line.
+		Assert.assertTrue(customSwap("/talk-to|trade/,banker*").matches("trade", "banker"));
+	}
+
+	@Test
+	public void invalidRegexLineIsSkippedAndOthersStillLoad() {
+		setConfig("", "/examine(/,*\n/walk here/");
+		menuEntries = new MenuEntry[]{
+			new TestMenuEntry().setOption("Cancel").setTarget("").setIdentifier(0).setType(CANCEL).setParam0(0).setParam1(0).setForceLeftClick(false).setDeprioritized(false).setItemOp(-1).setItemId(-1).setWidget(null).setActor(null),
+			new TestMenuEntry().setOption("Examine").setTarget("<col=ffff>Adventure log space").setIdentifier(29141).setType(EXAMINE_OBJECT).setParam0(48).setParam1(62).setForceLeftClick(false).setDeprioritized(false).setItemOp(-1).setItemId(-1).setWidget(null).setActor(null),
+			new TestMenuEntry().setOption("Walk here").setTarget("").setIdentifier(0).setType(WALK).setParam0(351).setParam1(89).setForceLeftClick(false).setDeprioritized(false).setItemOp(-1).setItemId(-1).setWidget(null).setActor(null)
+		};
+		plugin.onPostMenuSort(new PostMenuSort());
+		MenuEntry[] result = client.getMenuEntries();
+		Assert.assertEquals(2, result.length);
+		Assert.assertEquals("Examine", result[result.length - 1].getOption());
+	}
+
+	@Test
+	public void groundItemSortSupportsRegex() {
+		groundItemSortConfig = "/(ranarr|snapdragon) seed/,500\nnoted:/.*bones,?/,300";
+		setConfig("", "");
+		Assert.assertEquals(500, plugin.getValue(groundItem(1, "Ranarr seed", false)));
+		Assert.assertEquals(500, plugin.getValue(groundItem(2, "SNAPDRAGON SEED", false)));
+		Assert.assertEquals(300, plugin.getValue(groundItem(3, "Dragon bones", true)));
+		Assert.assertEquals(300, plugin.getValue(groundItem(4, "Big bones,", true)));
+	}
+
+	private MenuEntry groundItem(int itemId, String name, boolean noted) {
+		ItemComposition composition = Mockito.mock(ItemComposition.class);
+		Mockito.when(composition.getName()).thenReturn(name);
+		Mockito.lenient().when(composition.getNote()).thenReturn(noted ? 799 : -1);
+		Mockito.when(itemManager.getItemComposition(itemId)).thenReturn(composition);
+		return new TestMenuEntry().setOption("Take").setTarget(name).setIdentifier(itemId).setType(GROUND_ITEM_THIRD_OPTION);
 	}
 
 	private CustomSwap customSwap(String s)

@@ -34,30 +34,11 @@ enum MatchType
 	ENDS_WITH,
 	CONTAINS,
 	WILDCARD,
+	REGEX,
 	IGNORE,
 	;
 
-	public boolean matches(String menuText, String swapText)
-	{
-		switch (this) {
-			case IGNORE:
-				return true;
-			case EQUALS:
-				return menuText.equals(swapText);
-			case STARTS_WITH:
-				return menuText.startsWith(swapText);
-			case ENDS_WITH:
-				return menuText.endsWith(swapText);
-			case CONTAINS:
-				return menuText.contains(swapText);
-			case WILDCARD:
-				return menuText.matches(swapText);
-			default:
-				// shouldn't happen.
-				throw new IllegalStateException();
-		}
-	}
-
+	/** Classifies a filter part. Regex parts ({@code /.../}) must be detected before calling this. */
 	public static MatchType getType(String s)
 	{
 		if (s == null) return MatchType.IGNORE;
@@ -76,19 +57,14 @@ enum MatchType
 		return MatchType.WILDCARD;
 	}
 
-	public static String prepareMatch(String option, MatchType optionType)
-	{
-		return optionType == MatchType.WILDCARD ? generateWildcardMatcher(option) : removeStars(option);
-	}
-
-	private static String removeStars(String s)
+	public static String removeStars(String s)
 	{
 		return s == null ? s : s.replaceAll("\\*", "");
 	}
 
 	// copied from runelite.
 	private static final Pattern WILDCARD_PATTERN = Pattern.compile("(?i)[^*]+|(\\*)");
-	private static String generateWildcardMatcher(String pattern)
+	public static String generateWildcardMatcher(String pattern)
 	{
 		final Matcher matcher = WILDCARD_PATTERN.matcher(pattern);
 		final StringBuffer buffer = new StringBuffer();
@@ -110,4 +86,3 @@ enum MatchType
 		return buffer.toString();
 	}
 }
-

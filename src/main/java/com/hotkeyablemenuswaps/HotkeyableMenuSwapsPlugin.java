@@ -48,6 +48,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.PatternSyntaxException;
 import lombok.AllArgsConstructor;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -98,8 +99,8 @@ import com.google.inject.Module;
 // wont-fix - when using shift as a hotkey it prevents some other hotkeys (e.g. lowercase "t") from being activated while shift is down.
 
 @PluginDescriptor(
-	name = "Custom Menu Swaps",
-	tags = {"entry", "swapper", "custom", "text"}
+	name = "Custom Menu Swaps (Regex)",
+	tags = {"entry", "swapper", "custom", "text", "regex"}
 )
 @Slf4j
 public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
@@ -718,8 +719,7 @@ public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
 		client.setMenuEntries(menuEntries);
 	}
 
-	private String[] groundItemSortNames = new String[0];
-	private MatchType[] groundItemSortTypes = new MatchType[0];
+	private TextFilter[] groundItemSortFilters = new TextFilter[0];
 	private int[] groundItemSortValues = new int[0];
 	private Boolean[] groundItemSortNoted = new Boolean[0];
 	private Integer highlightedItemValue = null;
@@ -728,8 +728,7 @@ public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
 
 	private void reloadGroundItemSort() {
 		String s = config.groundItemSortCustomValues();
-		List<String> groundItemSortNames = new ArrayList<>();
-		List<MatchType> groundItemSortTypes = new ArrayList<>();
+		List<TextFilter> groundItemSortFilters = new ArrayList<>();
 		List<Integer> groundItemSortValues = new ArrayList<>();
 		List<Boolean> groundItemSortNoted = new ArrayList<>();
 		highlightedItemValue = null;
@@ -739,18 +738,32 @@ public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
 		for (String line : s.split("\n"))
 		{
 			if (line.trim().equals("")) continue;
-			String[] split = line.split(",");
-			if (split.length > 2) {
+
+			// The noted prefix is removed before splitting so that "noted:/regex/" is recognised as a regex part.
+			String rest = line.trim();
+			String lowerRest = rest.toLowerCase();
+			Boolean noted = null;
+			if (lowerRest.startsWith("unnoted:")) {
+				noted = Boolean.FALSE;
+				rest = rest.substring(rest.indexOf(':') + 1);
+			}
+			else if (lowerRest.startsWith("noted:") || lowerRest.startsWith("note:")) {
+				noted = Boolean.TRUE;
+				rest = rest.substring(rest.indexOf(':') + 1);
+			}
+
+			List<String> split = TextFilter.splitFields(rest);
+			if (split.isEmpty() || split.size() > 2) {
 				// TODO chat mesage.
 				continue;
 			}
 
 			int value = defaultValue;
-			if (split.length > 1)
+			if (split.size() > 1)
 			{
 				try
 				{
-					value = Integer.parseInt(split[1].trim());
+					value = Integer.parseInt(split.get(1));
 				} catch (NumberFormatException e) {
 					value = 0;
 				}
@@ -758,35 +771,32 @@ public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
 				defaultValue--;
 			}
 
-			String itemWildcard = split[0].trim().toLowerCase();
-			if (itemWildcard.equals("###highlighted###") || itemWildcard.equals("###highlight###")) {
+			// Not lowercased here: TextFilter lowercases plain parts itself and must not lowercase regex parts.
+			String itemWildcard = split.get(0);
+			String lowerItemWildcard = itemWildcard.toLowerCase();
+			if (lowerItemWildcard.equals("###highlighted###") || lowerItemWildcard.equals("###highlight###")) {
 				highlightedItemValue = value;
 				continue;
-			} else if (itemWildcard.equals("###hidden###")) {
+			} else if (lowerItemWildcard.equals("###hidden###")) {
 				hiddenItemValue = value;
 				continue;
 			}
 
-			Boolean noted = null;
-			if (itemWildcard.startsWith("unnoted:")) {
-				noted = Boolean.FALSE;
-				itemWildcard = itemWildcard.substring(itemWildcard.indexOf(':') + 1);
+			TextFilter filter;
+			try
+			{
+				filter = TextFilter.parse(itemWildcard);
 			}
-			else if (itemWildcard.startsWith("noted:") || itemWildcard.startsWith("note:")) {
-				noted = Boolean.TRUE;
-				itemWildcard = itemWildcard.substring(itemWildcard.indexOf(':') + 1);
+			catch (PatternSyntaxException e)
+			{
+				log.warn("Skipping ground item sort line \"{}\": invalid regex: {}", line, e.getDescription());
+				continue;
 			}
-
-			MatchType type = MatchType.getType(itemWildcard);
-			String matchString = MatchType.prepareMatch(itemWildcard, type);
-			groundItemSortNames.add(matchString);
-			groundItemSortTypes.add(type);
+			groundItemSortFilters.add(filter);
 			groundItemSortValues.add(value);
 			groundItemSortNoted.add(noted);
-//			System.out.println(matchString + " " + value + " " + noted + " " + type);
 		}
-		this.groundItemSortNames = groundItemSortNames.toArray(new String[groundItemSortNames.size()]);
-		this.groundItemSortTypes = groundItemSortTypes.toArray(new MatchType[groundItemSortTypes.size()]);
+		this.groundItemSortFilters = groundItemSortFilters.toArray(new TextFilter[0]);
 		this.groundItemSortValues = groundItemSortValues.stream().mapToInt(i -> i).toArray();
 		this.groundItemSortNoted = groundItemSortNoted.toArray(new Boolean[groundItemSortNoted.size()]);
 
@@ -847,7 +857,7 @@ public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
 
 	private void sortGroundItems()
 	{
-		if (groundItemsPriceSortMode == DISABLED && groundItemSortTypes.length == 0 && highlightedItemValue == null && hiddenItemValue == null) return;
+		if (groundItemsPriceSortMode == DISABLED && groundItemSortFilters.length == 0 && highlightedItemValue == null && hiddenItemValue == null) return;
 
 		// find a group of contiguous ground items while recording the value of each entry, then sort the block of ground items.
 		MenuEntry[] menuEntries = client.getMenuEntries();
@@ -931,20 +941,21 @@ public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
 		}
 	}
 
-	private long getValue(MenuEntry menuEntry)
+	// Package-private for tests.
+	long getValue(MenuEntry menuEntry)
 	{
 		int itemId = menuEntry.getIdentifier();
 		ItemComposition itemComposition = itemManager.getItemComposition(itemId);
 		String itemName = itemComposition.getName().toLowerCase();
 //		System.out.println("\t" + "a ground item " + itemName + " " + menuEntry.getItemId() + " " + menuEntry.getIdentifier() + " " + menuEntry.getParam1() + " " + menuEntry.getParam0());
-		for (int j = 0; j < groundItemSortTypes.length; j++)
+		for (int j = 0; j < groundItemSortFilters.length; j++)
 		{
-			if (groundItemSortTypes[j].matches(itemName, groundItemSortNames[j])) {
+			if (groundItemSortFilters[j].matches(itemName)) {
 				if (groundItemSortNoted[j] != null) {
 					boolean noted = itemComposition.getNote() == 799;
 					if (noted ^ groundItemSortNoted[j]) continue;
 				}
-				// log.debug("Adding ground item " + itemName + " to the list with custom? value " + groundItemSortValues[j] + " " + groundItemSortTypes[j]);
+				// log.debug("Adding ground item " + itemName + " to the list with custom? value " + groundItemSortValues[j] + " " + groundItemSortFilters[j]);
 				return groundItemSortValues[j];
 			}
 		}
@@ -1257,28 +1268,23 @@ public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
 
 	@Getter
 	@ToString
-	@RequiredArgsConstructor
 	@EqualsAndHashCode
 	static class CustomSwap
 	{
-		private final String option;
-		private final String target;
-		private final String topOption;
-		private final String topTarget;
+		private final TextFilter option;
+		private final TextFilter target;
+		private final TextFilter topOption;
+		private final TextFilter topTarget;
 
-		private final MatchType optionType;
-		private final MatchType targetType;
-		private final MatchType topOptionType;
-		private final MatchType topTargetType;
-
+		/** @throws java.util.regex.PatternSyntaxException if a {@code /.../} part is not a valid regex. */
 		public static CustomSwap fromString(String s)
 		{
-			String[] split = s.split(",");
+			List<String> split = TextFilter.splitFields(s);
 			return new CustomSwap(
-				split[0].toLowerCase().trim(),
-				split.length > 1 ? split[1].toLowerCase().trim() : "",
-				split.length > 2 ? split[2].toLowerCase().trim() : null,
-				split.length > 3 ? split[3].toLowerCase().trim() : null
+				split.size() > 0 ? split.get(0) : "",
+				split.size() > 1 ? split.get(1) : "",
+				split.size() > 2 ? split.get(2) : null,
+				split.size() > 3 ? split.get(3) : null
 			);
 		}
 
@@ -1289,15 +1295,10 @@ public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
 
 		CustomSwap(String option, String target, String topOption, String topTarget)
 		{
-			this.optionType = MatchType.getType(option);
-			this.option = MatchType.prepareMatch(option, optionType);
-			this.targetType = MatchType.getType(target);
-			this.target = MatchType.prepareMatch(target, targetType);
-			this.topOptionType = MatchType.getType(topOption);
-			this.topOption = MatchType.prepareMatch(topOption, topOptionType);
-			this.topTargetType = MatchType.getType(topTarget);
-			this.topTarget = MatchType.prepareMatch(topTarget, topTargetType);
-//			System.out.println("types for " + option + " " + target + " "+ topOption + " " + topTarget + " " + optionType + " " + targetType + " " + topOptionType + " " + topTargetType);
+			this.option = TextFilter.parse(option);
+			this.target = TextFilter.parse(target);
+			this.topOption = TextFilter.parse(topOption);
+			this.topTarget = TextFilter.parse(topTarget);
 		}
 
 		/** skip top option comparison, for testing */
@@ -1308,30 +1309,30 @@ public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
 
 		public boolean matches(String option, String target, String topOption, String topTarget)
 		{
-			return optionType.matches(option, this.option) &&
-				targetType.matches(target, this.target) &&
-				topOptionType.matches(topOption, this.topOption) &&
-				topTargetType.matches(topTarget, this.topTarget);
+			return this.option.matches(option) &&
+				this.target.matches(target) &&
+				this.topOption.matches(topOption) &&
+				this.topTarget.matches(topTarget);
 		}
 
 		public boolean matches(String option, String target, String topOption, String topTarget, MenuIterator iter)
 		{
-			boolean targetMatches = targetType.matches(target, this.target);
+			boolean targetMatches = this.target.matches(target);
 			// Allows the more intuitive syntax `Crafting guild,Max cape` instead of the unintuitive `Crafting guild,,*,Max cape`.
 			// Also keeps compatibility with config users created before the jan 22 2025 submenu change.
 			if (!targetMatches && iter.inSubmenu() && target.isEmpty()) {
 				// I want to check everything else first to avoid wasting time on Text.standardize.
-				boolean everythingElseMatches = optionType.matches(option, this.option) &&
-					topOptionType.matches(topOption, this.topOption) &&
-					topTargetType.matches(topTarget, this.topTarget);
+				boolean everythingElseMatches = this.option.matches(option) &&
+					this.topOption.matches(topOption) &&
+					this.topTarget.matches(topTarget);
 				if (!everythingElseMatches) return false;
 				target = Text.standardize(iter.getMenuEntries()[iter.getIndex()].getTarget());
-				return targetType.matches(target, this.target);
+				return this.target.matches(target);
 			} else {
 				return targetMatches &&
-					optionType.matches(option, this.option) &&
-					topOptionType.matches(topOption, this.topOption) &&
-					topTargetType.matches(topTarget, this.topTarget);
+					this.option.matches(option) &&
+					this.topOption.matches(topOption) &&
+					this.topTarget.matches(topTarget);
 			}
 		}
 	}
@@ -1375,7 +1376,14 @@ public class HotkeyableMenuSwapsPlugin extends Plugin implements KeyListener
 		for (String customSwap : customSwaps.split("\n"))
 		{
 			if (customSwap.trim().equals("")) continue;
-			swaps.add(CustomSwap.fromString(customSwap));
+			try
+			{
+				swaps.add(CustomSwap.fromString(customSwap));
+			}
+			catch (PatternSyntaxException e)
+			{
+				log.warn("Skipping custom swap \"{}\": invalid regex: {}", customSwap, e.getDescription());
+			}
 		}
 		return swaps;
 	}
